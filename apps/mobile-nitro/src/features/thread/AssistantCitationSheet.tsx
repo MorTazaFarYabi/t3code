@@ -19,7 +19,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { MaskedView, renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
+import { MaskedView, renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { currentFormattingLocale, m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -28,6 +28,7 @@ import { tokenizeCode, type HighlightedToken } from "../../lib/highlights.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
+import { ComposerEditor } from "../../ui/ComposerEditor.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -68,7 +69,7 @@ type CitationSheetTarget =
       readonly session: number;
       readonly citation: AssistantCitation;
       readonly onRemove?: () => void;
-      readonly onCommentChange?: (comment: string) => void;
+      readonly onCommentChange?: (comment: string, images: readonly string[]) => void;
       readonly canChangeComment?: (comment: string) => boolean;
       readonly onOpenThread?: (citation: AssistantCitation) => void;
     }
@@ -79,7 +80,7 @@ type CitationSheetTarget =
       readonly threadId: ThreadId;
       readonly messageId: MessageId;
       readonly markdown: string;
-      readonly onCite: (citation: AssistantCitation) => void;
+      readonly onCite: (citation: AssistantCitation, images: readonly string[]) => void;
     };
 
 const sheetTargetAtom = Atom.make<CitationSheetTarget | null>(null).pipe(Atom.keepAlive);
@@ -122,7 +123,7 @@ function dismissCitationSheet(session: number) {
 export function openAssistantCitationSheet(input: {
   readonly citation: AssistantCitation;
   readonly onRemove?: () => void;
-  readonly onCommentChange?: (comment: string) => void;
+  readonly onCommentChange?: (comment: string, images: readonly string[]) => void;
   readonly canChangeComment?: (comment: string) => boolean;
   readonly onOpenThread?: (citation: AssistantCitation) => void;
 }): void {
@@ -156,7 +157,7 @@ export function openQuoteAssistantMessageSheet(input: {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
   readonly markdown: string;
-  readonly onCite: (citation: AssistantCitation) => void;
+  readonly onCite: (citation: AssistantCitation, images: readonly string[]) => void;
 }): void {
   const session = ++sessions;
   presentCitationSheet({ kind: "pick", session, ...input }, mNow(msg("Quote message")));
@@ -304,9 +305,9 @@ function CitationSheetHost() {
       threadId={target.threadId}
       messageId={target.messageId}
       markdown={target.markdown}
-      onCite={(citation) => {
+      onCite={(citation, images) => {
         dismissCitationSheet(target.session);
-        target.onCite(citation);
+        target.onCite(citation, images);
       }}
       onClose={() => dismissCitationSheet(target.session)}
     />
@@ -341,25 +342,78 @@ function ActionRow(props: {
   );
 }
 
+function useCitationComment(initial: string) {
+  const m = useMessages();
+  const theme = useTheme();
+  const [comment, setComment] = useState(initial);
+  const [images, setImages] = useState<readonly string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const input = (
+    <View layout={{ gap: 8 }}>
+      <ComposerEditor
+        placeholder={m(msg("Add an optional comment…"))}
+        textColor={theme.foreground}
+        placeholderColor={theme.secondary}
+        fontSize={16}
+        lineHeight={22}
+        contentInsetVertical={4}
+        editable
+        scrollEnabled
+        enterBehavior="newline"
+        submitTitle={m(msg("Save comment"))}
+        alternateSubmitTitle={m(msg("Save comment"))}
+        textPasteThresholdBytes={0}
+        maxInputChars={0}
+        layout={{ height: 84 }}
+        onAttach={(handle) =>
+          handle.setDocument(
+            { text: initial, selectionStart: initial.length, selectionEnd: initial.length },
+            [],
+          )
+        }
+        onChange={(state) => setComment(state.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH))}
+        onSelectionChange={() => {}}
+        onPasteImages={(urls, pending, failed) => {
+          setLoading(pending);
+          const pasted = urls.filter((url) => /\/pasted?-[^/]+$/i.test(url));
+          if (failed || pasted.length !== urls.length)
+            alert(m(msg("Could not paste images")), m(msg("Some images could not be read.")));
+          if (pasted.length) setImages((current) => [...current, ...pasted]);
+        }}
+      />
+      {images.map((url, index) => (
+        <Button
+          key={url}
+          compact
+          icon="xmark"
+          label={m(msg`Remove ${{ name: url.slice(url.lastIndexOf("/") + 1) }}`)}
+          onPress={() => setImages(images.filter((_, i) => i !== index))}
+        />
+      ))}
+    </View>
+  );
+  return { comment, images, loading, input };
+}
+
 function AssistantCitationSheetContent(props: {
   readonly citation: AssistantCitation;
   readonly onClose: () => void;
   readonly onRemove?: (() => void) | undefined;
-  readonly onCommentChange?: ((comment: string) => void) | undefined;
+  readonly onCommentChange?: ((comment: string, images: readonly string[]) => void) | undefined;
   readonly canChangeComment?: ((comment: string) => boolean) | undefined;
   readonly onOpenThread?: ((citation: AssistantCitation) => void) | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { citation } = props;
-  const [comment, setComment] = useState(citation.comment ?? "");
-  const commentChanged = comment.trim() !== (citation.comment ?? "");
+  const { comment, images, loading, input } = useCitationComment(citation.comment ?? "");
+  const commentChanged = images.length > 0 || comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
 
   const saveAndClose = () => {
-    if (commentTooLong) return;
+    if (loading || commentTooLong) return;
     if (props.onCommentChange && commentChanged) {
-      props.onCommentChange(comment);
+      props.onCommentChange(comment, images);
     }
     props.onClose();
   };
@@ -398,15 +452,7 @@ function AssistantCitationSheetContent(props: {
       {props.onCommentChange ? (
         <GroupedSection title={m(msg({ context: "noun" })`Comment`)}>
           <View layout={{ padding: 12, gap: 8 }}>
-            <TextInput
-              multiline
-              defaultValue={comment}
-              placeholder={m(msg("Add an optional comment…"))}
-              onTextChanged={(change) =>
-                setComment(change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH))
-              }
-              layout={{ minHeight: 84, height: undefined }}
-            />
+            {input}
             {commentTooLong ? (
               <Text fontSize={13} color={theme.danger}>
                 {m(
@@ -421,7 +467,7 @@ function AssistantCitationSheetContent(props: {
                 label={m(msg("Save comment"))}
                 tone="primary"
                 compact
-                disabled={commentTooLong}
+                disabled={loading || commentTooLong}
                 onPress={saveAndClose}
               />
             ) : null}
@@ -446,7 +492,7 @@ function AssistantCitationSheetContent(props: {
                   icon="arrow.up.right"
                   label={m(msg("Go to message"))}
                   onPress={() => {
-                    if (commentTooLong) return;
+                    if (loading || commentTooLong) return;
                     saveAndClose();
                     props.onOpenThread?.(citation);
                   }}
@@ -524,7 +570,7 @@ function QuoteAssistantMessageContent(props: {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
   readonly markdown: string;
-  readonly onCite: (citation: AssistantCitation) => void;
+  readonly onCite: (citation: AssistantCitation, images: readonly string[]) => void;
   readonly onClose: () => void;
 }) {
   const theme = useTheme();
@@ -532,7 +578,7 @@ function QuoteAssistantMessageContent(props: {
   const normalized = props.markdown.replace(/\r\n/g, "\n");
   const passages = extractQuotablePassages(normalized);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [comment, setComment] = useState("");
+  const { comment, images, loading, input } = useCitationComment("");
   const chosen = passages[selectedIndex] ?? passages[0] ?? null;
 
   const confirmQuote = () => {
@@ -540,7 +586,10 @@ function QuoteAssistantMessageContent(props: {
     const base = passageCitation(props, normalized, chosen);
     if (!base) return;
     const trimmedComment = comment.trim();
-    props.onCite(trimmedComment ? withAssistantCitationComment(base, trimmedComment) : base);
+    props.onCite(
+      trimmedComment ? withAssistantCitationComment(base, trimmedComment) : base,
+      images,
+    );
   };
 
   return (
@@ -593,23 +642,13 @@ function QuoteAssistantMessageContent(props: {
         </GroupedSection>
       )}
       <GroupedSection title={m(msg({ context: "noun" })`Comment`)}>
-        <View layout={{ padding: 12 }}>
-          <TextInput
-            multiline
-            defaultValue=""
-            placeholder={m(msg("Add an optional comment…"))}
-            onTextChanged={(change) =>
-              setComment(change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH))
-            }
-            layout={{ minHeight: 68, height: undefined }}
-          />
-        </View>
+        <View layout={{ padding: 12 }}>{input}</View>
       </GroupedSection>
       <Button
         label={m(msg("Quote in reply"))}
         tone="primary"
         fullWidth
-        disabled={chosen === null}
+        disabled={loading || chosen === null}
         onPress={confirmQuote}
       />
     </ScrollPage>

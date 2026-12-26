@@ -2,7 +2,8 @@ import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type AssistantCitation,
 } from "@t3tools/contracts/assistantCitations";
-import { T, useGT, Var } from "gt-react";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   use,
   useEffect,
@@ -12,10 +13,11 @@ import {
   type Ref,
   type RefObject,
 } from "react";
+import { XIcon } from "lucide-react";
 import { flushSync } from "react-dom";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { isMacPlatform } from "~/lib/utils";
+import { isMacPlatform, randomUUID } from "~/lib/utils";
 import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
 import {
   TextFieldDictationCover,
@@ -24,6 +26,13 @@ import {
 } from "~/speech/useTextFieldSpeech";
 import { textDirection } from "~/textDirection";
 
+import { ImageChipButton } from "../contextChipParts";
+import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
+import {
+  classifyComposerAttachmentFile,
+  clipboardHtmlImageContent,
+  shouldHandleComposerAttachmentPaste,
+} from "./composerAttachmentFiles";
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -38,6 +47,7 @@ export type AssistantCitationCommentEditorHandle = {
   cancelDictation: () => void;
   /** True when the comment has unsaved changes, after asking whether to discard them. */
   confirmDiscard: () => boolean;
+  images: File[];
 };
 
 export type AssistantCitationSpeechTarget = {
@@ -69,7 +79,9 @@ export function AssistantCitationCommentEditor({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const messages = useMessages();
   const [comment, setComment] = useState(citation.comment ?? "");
+  const [images, setImages] = useState<{ id: string; file: File }[]>([]);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -113,7 +125,8 @@ export function AssistantCitationCommentEditor({
     return () => onVoiceSetupOpenChange?.(false);
   }, [onVoiceSetupOpenChange, setupOpen]);
   const confirmDiscard = () => {
-    if (!assistantCitationCommentChanged(comment, citation.comment)) return false;
+    if (images.length === 0 && !assistantCitationCommentChanged(comment, citation.comment))
+      return false;
     flushSync(() => setConfirmingDiscard(true));
     keepEditingRef.current?.focus();
     return true;
@@ -140,6 +153,7 @@ export function AssistantCitationCommentEditor({
     },
     cancelDictation: () => speech.cancel(),
     confirmDiscard,
+    images: images.map(({ file }) => file),
   }));
   const commentTooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
   const submitDisabled = speech.preparing || (commentTooLong && !speech.blocksSubmission);
@@ -192,6 +206,29 @@ export function AssistantCitationCommentEditor({
             setConfirmingDiscard(false);
             updateComment(event.currentTarget.value);
           }}
+          onPaste={(event) => {
+            if (speech.freezesEditor) return;
+            const data = event.clipboardData;
+            const files = Array.from(data.files).filter(
+              (file) => classifyComposerAttachmentFile(file) === "image",
+            );
+            if (files.length === 0) return;
+            const plainText = data.getData("text/plain");
+            const html = plainText ? clipboardHtmlImageContent(data.getData("text/html")) : "none";
+            if (
+              shouldHandleComposerAttachmentPaste({
+                files,
+                plainText,
+                htmlIsOnlyImage: html === "only-image",
+              })
+            ) {
+              event.preventDefault();
+            } else if (html !== "image-and-text") return;
+            event.stopPropagation();
+            setConfirmingDiscard(false);
+            const pasted = files.map((file) => ({ id: randomUUID(), file }));
+            setImages((current) => [...current, ...pasted]);
+          }}
           onPointerDown={() => flushSync(() => setConfirmingDiscard(false))}
           // Late dictation refocuses the field; keep the question in control so Enter cannot save it.
           onFocus={() => {
@@ -215,6 +252,39 @@ export function AssistantCitationCommentEditor({
           }}
         />
       </TextFieldDictationCover>
+      {images.length > 0 ? (
+        <div className="flex max-h-36 flex-col gap-1 overflow-y-auto py-1">
+          {images.map(({ file, id }) => (
+            <div className="flex items-center gap-2 px-1 text-sm" key={id}>
+              <div className="size-10 shrink-0 overflow-hidden rounded-md bg-muted">
+                <ComposerImageThumbnail
+                  file={file}
+                  alt={file.name}
+                  className="size-full object-cover"
+                  fallback={null}
+                />
+              </div>
+              <ImageChipButton
+                name={file.name}
+                size={formatAttachmentSize(file.size, messages, locale)}
+                disabled
+              />
+              <Button
+                variant="ghost-muted"
+                size="icon-xs"
+                className="ms-auto"
+                aria-label={gt`Remove ${{ name: file.name }}`}
+                onClick={() => {
+                  setImages(images.filter((image) => image.id !== id));
+                  keepEditing();
+                }}
+              >
+                <XIcon />
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {commentTooLong ? (
         <p role="status" className="pt-1 text-xs text-destructive">
           <T>

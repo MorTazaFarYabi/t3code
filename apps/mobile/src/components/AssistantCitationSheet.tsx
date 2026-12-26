@@ -5,7 +5,10 @@ import {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
-import { Platform, ScrollView, TextInput, View } from "react-native";
+import { TextInputWrapper } from "expo-paste-input";
+import { imageMimeType } from "@t3tools/shared/image";
+import { useNativePaste } from "../lib/useNativePaste";
+import { Image, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
@@ -38,7 +41,7 @@ export function AssistantCitationSheet(props: {
   readonly citation: AssistantCitation;
   readonly onClose: () => void;
   readonly onRemove?: () => void;
-  readonly onCommentChange?: (comment: string) => void;
+  readonly onCommentChange?: (comment: string, images: readonly string[]) => void;
   readonly canChangeComment?: (comment: string) => boolean;
 }) {
   const gt = useGT();
@@ -46,12 +49,14 @@ export function AssistantCitationSheet(props: {
   const insets = useSafeAreaInsets();
   const citation = props.citation;
   const [comment, setComment] = useState(citation.comment ?? "");
-  const commentChanged = comment.trim() !== (citation.comment ?? "");
+  const [images, setImages] = useState<readonly string[]>([]);
+  const paste = useNativePaste((uris) => setImages((current) => [...current, ...uris]));
+  const commentChanged = images.length > 0 || comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
   const close = () => {
     if (commentTooLong) return;
     if (props.onCommentChange && commentChanged) {
-      props.onCommentChange(comment);
+      props.onCommentChange(comment, images);
     }
     props.onClose();
   };
@@ -82,17 +87,44 @@ export function AssistantCitationSheet(props: {
         </View>
         {props.onCommentChange ? (
           <ListSection title={gt({ context: "noun" })`Comment`}>
-            <TextInput
-              accessibilityLabel={gt`Comment on quote`}
-              placeholder={gt`Add an optional comment…`}
-              placeholderTextColorClassName="accent-foreground-muted"
-              multiline
-              maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
-              value={comment}
-              onChangeText={setComment}
-              className="min-h-24 px-4 py-3 text-base text-foreground"
-              style={{ textAlignVertical: "top" }}
-            />
+            <TextInputWrapper onPaste={paste}>
+              <TextInput
+                accessibilityLabel={gt`Comment on quote`}
+                placeholder={gt`Add an optional comment…`}
+                placeholderTextColorClassName="accent-foreground-muted"
+                multiline
+                maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
+                value={comment}
+                onChangeText={setComment}
+                className="min-h-24 px-4 py-3 text-base text-foreground"
+                style={{ textAlignVertical: "top" }}
+              />
+            </TextInputWrapper>
+            {images.length > 0 ? (
+              <ScrollView horizontal className="px-4 pb-3">
+                {images.map((uri, index) => {
+                  const mime = imageMimeType({ name: uri, mimeType: "" }) ?? "image/jpeg";
+                  const name = `pasted-image.${mime.split("/")[1]}`;
+                  return (
+                    <Pressable
+                      key={uri}
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Remove ${{ name }}`}
+                      onPress={() => setImages(images.filter((_, i) => i !== index))}
+                      className="mr-2 items-center gap-1"
+                    >
+                      <Image source={{ uri }} className="size-16 rounded-xl" />
+                      <Text textRole="caption" className="text-foreground-muted">
+                        {name}
+                      </Text>
+                      <View className="absolute right-1 top-1 size-5 items-center justify-center rounded-full bg-black/60">
+                        <Text className="text-white">×</Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
             {commentTooLong ? (
               <Text textRole="body" className="px-4 pb-3 text-foreground-muted">
                 <T>

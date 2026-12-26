@@ -231,8 +231,8 @@ export function AssistantCitationChip({
     speechTarget?: AssistantCitationSpeechTarget | undefined;
     onOpenChange: (open: boolean) => void;
     onCancel?: () => void;
-    onSave: (comment: string) => boolean;
-    onSaveAndSend?: (comment: string) => boolean;
+    onSave: (comment: string, images: File[]) => boolean;
+    onSaveAndSend?: (comment: string, images: File[]) => boolean;
     onDraftChange?: (comment: string) => void;
     onRestoreFocus?: () => void;
   };
@@ -271,8 +271,14 @@ export function AssistantCitationChip({
       draft: draftCommentRef.current,
       savedComment: citation.comment,
     });
-    if (dismissal.kind === "commit") return commentEditor?.onSave(dismissal.comment) ?? true;
-    return dismissal.kind !== "keep-open";
+    if (dismissal.kind === "keep-open") return false;
+    const images = editorRef.current?.images ?? [];
+    if (reason !== "escape-key" && (dismissal.kind === "commit" || images.length > 0)) {
+      return (
+        commentEditor?.onSave(draftCommentRef.current ?? citation.comment ?? "", images) ?? true
+      );
+    }
+    return true;
   };
   // Closing unmounts the editor, which would discard its dictation, so it stays open until that lands.
   const settleDraftOnClose = (reason: string): boolean => {
@@ -511,14 +517,17 @@ export function AssistantCitationChip({
                   commentEditor.onDraftChange?.(comment);
                 }}
                 onSubmit={(comment) => {
-                  if (!commentEditor.onSave(comment)) return false;
+                  if (!commentEditor.onSave(comment, editorRef.current?.images ?? [])) return false;
                   commentEditor.onOpenChange(false);
                   return true;
                 }}
                 {...(commentEditor.onSaveAndSend
                   ? {
                       onSubmitAndSend: (comment: string) => {
-                        if (!commentEditor.onSaveAndSend?.(comment)) return false;
+                        if (
+                          !commentEditor.onSaveAndSend?.(comment, editorRef.current?.images ?? [])
+                        )
+                          return false;
                         commentEditor.onOpenChange(false);
                         return true;
                       },

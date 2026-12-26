@@ -619,6 +619,7 @@ const ComposerCitationExtension = Node.create({
 
 function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
   const commentContext = use(ComposerCitationCommentContext);
+  const { attachCitationImages } = use(ComposerContextActionsContext);
   const citation = node.attrs.citation as AssistantCitation;
   const citeKey = node.attrs.citeKey as string;
   const commentTarget =
@@ -671,7 +672,8 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     return typeof pos === "number" ? pos : null;
   };
 
-  const onSaveComment = (comment: string): boolean => {
+  const sentRef = useRef(false);
+  const onSaveComment = (comment: string, images: File[], send = false): boolean => {
     if (!editor.isEditable) return false;
     const pos = nodePos();
     if (pos === null) return false;
@@ -679,14 +681,19 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     if (!current || current.type.name !== "composer-citation") return false;
     const currentCitation = current.attrs.citation as AssistantCitation;
     const next = withAssistantCitationComment(currentCitation, comment);
-    // An unchanged comment would still record an undo step that does nothing.
-    if (next.comment === currentCitation.comment) return true;
-    const tr = editor.state.tr.setNodeMarkup(pos, undefined, {
-      ...current.attrs,
-      citation: next,
-      source: serializeAssistantCitation(next),
-    });
-    editor.view.dispatch(tr);
+    const tr = editor.state.tr;
+    if (next.comment !== currentCitation.comment) {
+      tr.setNodeMarkup(pos, undefined, {
+        ...current.attrs,
+        citation: next,
+        source: serializeAssistantCitation(next),
+      });
+    }
+    // Normal paste tracks this position while the images compress, even if the user keeps typing.
+    if (images.length > 0) tr.setSelection(TextSelection.create(tr.doc, pos + current.nodeSize));
+    if (tr.docChanged || tr.selectionSet) editor.view.dispatch(tr);
+    const ready = images.length === 0 || attachCitationImages?.(images);
+    if (send && ready) sentRef.current = commentContext.onSubmitAndSend();
     return true;
   };
 
@@ -706,7 +713,6 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     (editor.isEditable ? chain.focus() : chain).deleteRange({ from, to }).run();
   };
 
-  const sentRef = useRef(false);
   const onRestoreFocus = () => {
     const sent = sentRef.current;
     sentRef.current = false;
@@ -769,11 +775,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
           ...(removeOnCancel ? { onCancel: onRemove } : {}),
           onSave: onSaveComment,
           onDraftChange: (comment) => commentContext.onDraftChange(citeKey, comment),
-          onSaveAndSend: (comment) => {
-            if (!onSaveComment(comment)) return false;
-            sentRef.current = commentContext.onSubmitAndSend();
-            return true;
-          },
+          onSaveAndSend: (comment, images) => onSaveComment(comment, images, true),
           onRestoreFocus,
         }}
       />
@@ -2206,6 +2208,8 @@ function ComposerPromptEditorTiptapInner(
   );
 
   const onClipboardPasteCapture = (event: React.ClipboardEvent<HTMLElement>) => {
+    if (event.target instanceof Element && event.target.closest("[data-citation-comment-editor]"))
+      return;
     onPaste(event, (plainTextOnly) => {
       const paste = readPastedComposerClipboard(
         event.clipboardData,

@@ -266,7 +266,7 @@ export function ComposerEditor({
   const commentSelectedCitation =
     props.readOnly || props.editable === false || !selectedCitation
       ? undefined
-      : (comment: string) => {
+      : (comment: string, images: readonly string[]) => {
           const updated = draftWithComment(comment);
           if (!updated) return;
           const { text, cursor } = updated;
@@ -280,6 +280,7 @@ export function ComposerEditor({
           if (draftKey)
             rememberComposerDraftSelection(draftKey, text, { start: cursor, end: cursor });
           changeText(text);
+          if (images.length > 0) props.onPasteImages?.(images);
         };
   return (
     <>

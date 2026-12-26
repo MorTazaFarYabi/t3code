@@ -5,6 +5,7 @@ export interface ComposerContextActions {
   environmentId: EnvironmentId | null;
   cwd?: string | undefined;
   projectId?: ProjectId | undefined;
+  attachCitationImages?: (images: File[]) => boolean;
   expandImage: (imageId: string) => void;
   expandVideo: (fileId: string) => void;
   openFile: (fileId: string) => void;

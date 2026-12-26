@@ -549,7 +549,10 @@ const draftLoaders = new Map<
     readonly editor: RefObject<ComposerEditorHandle | null>;
   }
 >();
-const citationInserters = new Map<string, (citation: AssistantCitation) => boolean>();
+const citationInserters = new Map<
+  string,
+  (citation: AssistantCitation, images: readonly string[]) => boolean
+>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
@@ -586,16 +589,29 @@ export function queueComposerDraft(
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
-export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): boolean {
+export function insertComposerCitation(
+  ref: ScopedThreadRef,
+  citation: AssistantCitation,
+  images: readonly string[] = [],
+): boolean {
   const key = draftKeyOf(ref);
   if (hasQueuedDictationSend(key)) return false;
   const inserter = citationInserters.get(key);
-  if (inserter) return inserter(citation);
+  if (inserter) return inserter(citation, images);
   const current = readComposerDraft(key).text;
   const prefix = leadingBoundary(current, current.length);
   const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
   if (!assistantCitationDraftWithinLimit(next)) return false;
   setComposerDraftText(key, next);
+  if (images.length > 0)
+    void addPastedImages({
+      key,
+      environmentId: ref.environmentId,
+      existingCount: 0,
+      fileURLs: images,
+      providerFailed: false,
+      onFailure: () => globalVoiceSession.cancelPendingSend(key),
+    });
   return true;
 }
 
@@ -1672,7 +1688,19 @@ export const Composer = memo(function Composer(props: {
     }
   };
 
-  const insertCitation = (citation: AssistantCitation) => {
+  const pasteImages = (fileURLs: readonly string[], providerFailed = false) => {
+    if (fileURLs.length === 0 && !providerFailed) return;
+    void addPastedImages({
+      key: draftKey,
+      environmentId,
+      existingCount: keptAttachments.length,
+      fileURLs,
+      providerFailed,
+      onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
+    });
+  };
+
+  const insertCitation = (citation: AssistantCitation, images: readonly string[]) => {
     if (!editable) {
       void showAlert(m(msg("Could not add quote")), m(msg("Try again in a moment.")));
       return false;
@@ -1694,6 +1722,7 @@ export const Composer = memo(function Composer(props: {
       return false;
     }
     replaceDraft(next, range.start + inserted.length);
+    pasteImages(images);
     editor.current?.focus();
     return true;
   };
@@ -1743,9 +1772,11 @@ export const Composer = memo(function Composer(props: {
             range.start,
           );
         },
-        onCommentChange: (comment) => {
+        onCommentChange: (comment, images) => {
           const change = withComment(comment);
-          if (change) replaceDraft(change.next, change.caret);
+          if (!change) return;
+          replaceDraft(change.next, change.caret);
+          pasteImages(images);
         },
         canChangeComment: (comment) => withComment(comment) !== null,
         onOpenThread: (target) => goToCitedMessage(navigation, props.threadRef, target),
@@ -1900,7 +1931,9 @@ export const Composer = memo(function Composer(props: {
       ref={(view) => {
         if (view === null) return;
         draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
-        citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
+        citationInserters.set(composerKey, (citation, images) =>
+          latestInsertCitation.current(citation, images),
+        );
         return () => {
           draftLoaders.delete(composerKey);
           citationInserters.delete(composerKey);
@@ -2133,19 +2166,7 @@ export const Composer = memo(function Composer(props: {
                   )
                 }
                 onPasteImages={(fileURLs, loading, providerFailed) => {
-                  if (
-                    (editable || dictation.sendQueued) &&
-                    (fileURLs.length > 0 || providerFailed)
-                  ) {
-                    void addPastedImages({
-                      key: draftKey,
-                      environmentId,
-                      existingCount: keptAttachments.length,
-                      fileURLs,
-                      providerFailed,
-                      onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
-                    });
-                  }
+                  if (editable || dictation.sendQueued) pasteImages(fileURLs, providerFailed);
                   loadingPasteRef.current = loading;
                   setLoadingPaste(loading);
                 }}

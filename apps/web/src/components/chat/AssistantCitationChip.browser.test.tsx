@@ -213,7 +213,7 @@ describe("citation comment source disappearance", () => {
 
     await typeComment("if it's a good bug report");
     await clickButton("Save");
-    expect(onSave).toHaveBeenCalledExactlyOnceWith("if it's a good bug report");
+    expect(onSave).toHaveBeenCalledExactlyOnceWith("if it's a good bug report", []);
   });
 });
 
@@ -235,7 +235,7 @@ describe("citation comment Enter shortcuts", () => {
     expect(onSave).not.toHaveBeenCalled();
 
     await press({});
-    expect(onSave).toHaveBeenCalledExactlyOnceWith("draft");
+    expect(onSave).toHaveBeenCalledExactlyOnceWith("draft", []);
   });
 });
 
@@ -274,7 +274,7 @@ describe("citation comment discard confirmation", () => {
       );
     });
 
-  it("asks before Escape or Cancel discards a typed comment", async () => {
+  it("asks before Escape or Cancel discards text or a pasted screenshot", async () => {
     using source = setup();
     const onSave = vi.fn(() => true);
     await using _screen = await mount(source.sourceAnchor, onSave);
@@ -294,6 +294,14 @@ describe("citation comment discard confirmation", () => {
     await clickButton("Keep editing");
     expect(document.activeElement).toBe(textarea());
 
+    await typeComment("");
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(["png"], "screenshot.png", { type: "image/png" }));
+    await act(async () => {
+      textarea()!.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    });
     await clickButton("Cancel");
     await clickButton("Discard");
     expect(textarea()).toBeNull();
