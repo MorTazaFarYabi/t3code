@@ -8,6 +8,16 @@ Use a **scheduled task** for a single prompt on a timer or webhook; use a **work
 
 Turn on **Settings → Labs → Workflows** on the server that will run them (or set `"workflowsEnabled": true` in `~/.t3/userdata/settings.json` on headless servers). Existing runs pause while disabled and resume when re-enabled.
 
+## Ultra Code
+
+With Workflows enabled, send `/ultracode <task>` or `/Ultra Code <task>` in chat. For example, try `/Ultra Code trace the login flow and check the tests for missing cases`. Use a text-only message and one model. Choose the project root or an existing worktree. On mobile, use an existing thread.
+
+The selected model plans the work in a separate thread. Include the context it needs in the task. The agents share your checkout and receive the task and earlier reports, without the original chat history. Each agent uses your provider account and consumes usage.
+
+Open **Raw script** to inspect the JSON plan before choosing **Run** or **Cancel**. T3 reads up to four phases in order. An `inspect` phase asks up to three agents to investigate in parallel. An `edit` phase gives one agent the checkout to make changes. Planning, inspection and summary agents are instructed to avoid edits and use supervised permissions. Edit agents use the permission mode selected when you sent the command. The script cannot supply executable JavaScript, choose a provider or override permissions.
+
+Open an agent from the run to follow its work or handle approvals. The final agent summarizes the results. Send `/ultracode` by itself to reopen Workflows, then choose a past run to see its agents and saved script. The command applies to one run and leaves the provider’s own effort settings alone.
+
 ## Create a workflow
 
 Place `.ts` files in `~/.t3/workflows/` (or the path in `T3CODE_WORKFLOWS`). The server watches the folder and hot-reloads valid edits.

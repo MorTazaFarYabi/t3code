@@ -90,6 +90,8 @@ export function useComposerLocalCommands(threadRef: ScopedThreadRef, hasThread: 
     provider,
     modelSelection: picks.selection,
     runtimeMode: picks.runtimeMode,
+    worktreePending,
+    worktreePath: shell?.worktreePath,
     sideChatUnavailableReason,
     offersFreshSession:
       hasThread &&

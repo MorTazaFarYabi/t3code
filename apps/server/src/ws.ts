@@ -140,6 +140,7 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  ULTRA_CODE_WORKFLOW,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -3932,6 +3933,10 @@ const layerWsRpc = (
               ),
               Effect.mapError(toWorkflowRequestError),
             ),
+          [WS_METHODS.workflowsStartUltraCode]: ({ requestId, ...payload }) =>
+            workflows
+              .start(ULTRA_CODE_WORKFLOW, payload, { idempotencyKey: requestId, version: 1 })
+              .pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsResume]: (input) =>
             workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsCancel]: (input) =>

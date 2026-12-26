@@ -49,6 +49,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import { ultraCode } from "./UltraCode.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -1109,6 +1110,7 @@ const harness = Effect.fnUntraced(function* (
   const all = [
     triage,
     land,
+    ultraCode,
     ...definitions(counts, failures, latch),
     fix,
     ...triggered,
@@ -1541,6 +1543,120 @@ it.effect("a cancelled run ends, and two steps with one name pause their run", (
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "Ultra Code rejects unknown operations and stops before dispatch on a declined plan",
+  () =>
+    Effect.gen(function* () {
+      const { boot, agents } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start(
+            ultraCode.name,
+            {
+              projectId: "p1",
+              model: { instanceId: "other", model: "test" },
+              runtimeMode: "full-access",
+              task: "Review",
+            },
+            { idempotencyKey: "review" },
+          );
+          yield* agents.started(runId, "Plan/0");
+          const job = { name: "Review", brief: "Inspect usage" };
+          yield* agents.end(runId, "Plan/0", {
+            reply: JSON.stringify({ phases: [{ inspect: [job], shell: "unexpected" }] }),
+          });
+          yield* agents.started(runId, "Repair script/0");
+          yield* agents.end(runId, "Repair script/0", {
+            reply: JSON.stringify({ phases: [{ inspect: [job] }] }),
+          });
+          yield* workflows.waitFor(runId, (run) => run.detail === "Review script");
+          yield* workflows.answer(runId, "Review script", { choice: "Cancel" });
+          yield* workflows.waitFor(runId, status("stopped"));
+          assert.deepStrictEqual(
+            (yield* workflows.get(runId)).steps
+              .filter((item) => item.kind === "agent")
+              .map((item) => item.name),
+            ["Plan", "Repair script"],
+          );
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "Ultra Code checkpoints a reviewed script and carries parallel reports into the edit",
+  () =>
+    Effect.gen(function* () {
+      const { boot, agents } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const model = {
+            instanceId: "codex",
+            model: "test-model",
+            options: [{ id: "effort", value: "high" }],
+          };
+          const { runId } = yield* workflows.start(
+            ultraCode.name,
+            {
+              projectId: "p1",
+              model,
+              runtimeMode: "auto",
+              task: "Fix callers",
+              worktreePath: "/checkout",
+            },
+            { idempotencyKey: "one" },
+          );
+          const planner = yield* agents.started(runId, "Plan/0");
+          assert.deepStrictEqual(planner.model, model);
+          assert.equal(planner.launch?.runtimeMode, "approval-required");
+          const script = {
+            phases: [
+              {
+                inspect: [
+                  { name: "API", brief: "Find usage" },
+                  { name: "Tests", brief: "Find coverage" },
+                ],
+              },
+              { edit: { name: "Fix", brief: "Update consumers" } },
+            ],
+          };
+          yield* agents.end(runId, "Plan/0", { reply: JSON.stringify(script) });
+          yield* workflows.waitFor(runId, (run) => run.detail === "Review script");
+          const saved = (yield* workflows.get(runId)).steps;
+          assert.deepStrictEqual(
+            saved.find((item) => item.name === "Workflow script")?.result,
+            script,
+          );
+          assert.equal(saved.filter((item) => item.kind === "agent").length, 1);
+          yield* workflows.answer(runId, "Review script", { choice: "Run" });
+          yield* agents.started(runId, "1.1 API/0");
+          yield* agents.started(runId, "1.2 Tests/0");
+          yield* agents.end(runId, "1.1 API/0", { reply: "api.ts" });
+          yield* agents.end(runId, "1.2 Tests/0", { reply: "tests.ts" });
+          const editor = yield* agents.started(runId, "2.1 Fix/0");
+          assert.deepStrictEqual(editor.launch?.workspace, {
+            type: "existing_worktree",
+            worktreePath: "/checkout",
+          });
+          assert.equal(editor.launch?.runtimeMode, "auto");
+          assert.include(editor.prompt, "api.ts");
+          assert.include(editor.prompt, "tests.ts");
+          yield* agents.end(runId, "2.1 Fix/0", { reply: "patched" });
+          assert.include((yield* agents.started(runId, "Summary/0")).prompt, "patched");
+          yield* agents.end(runId, "Summary/0", { reply: "done" });
+          assert.equal((yield* workflows.waitFor(runId, status("completed"))).result, "done");
+          assert.deepStrictEqual(
+            (yield* workflows.get(runId)).steps.find((item) => item.name === "Workflow script")
+              ?.result,
+            script,
+          );
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect(

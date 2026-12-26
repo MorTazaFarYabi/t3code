@@ -222,6 +222,12 @@ export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
 }
 
+/** The empty command opens run history. Only a leading command starts a workflow. */
+export function parseUltraCodeCommand(text: string): string | null {
+  const match = /^\/ultra[ \t]*code(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  return match ? trimMessageText(match[1] ?? "") : null;
+}
+
 /** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
   const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());

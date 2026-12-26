@@ -2603,6 +2603,14 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.runId, input.name]),
       },
     }),
+    startUltraCode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:start-ultra-code",
+      tag: WS_METHODS.workflowsStartUltraCode,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.requestId]),
+      },
+    }),
     resumeWorkflowRun: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:resume",
       tag: WS_METHODS.workflowsResume,

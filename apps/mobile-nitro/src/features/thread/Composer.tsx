@@ -50,6 +50,7 @@ import {
   detectComposerTrigger,
   isClearComposerCommand,
   isTriggerAtPromptStart,
+  parseUltraCodeCommand,
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
@@ -107,6 +108,9 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { randomUUID } from "../../platform/native.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
@@ -923,6 +927,65 @@ export function Composer(props: {
       props.onSend === undefined &&
       queuedEdit === null &&
       approvals.length === 0;
+    const task = approvals.length === 0 ? parseUltraCodeCommand(text) : null;
+    if (task !== null) {
+      if (!threadCommand || sending.length || records.length) {
+        setError(m(msg("Use Ultra Code with one model and a new text-only message.")));
+        return;
+      }
+      if (!picks.config?.settings.workflowsEnabled) {
+        setError(m(msg("Enable Workflows in Settings → Labs to use Ultra Code.")));
+        return;
+      }
+      if (!task) {
+        clearDraft();
+        navigation.push("Workflows");
+        return;
+      }
+      if (
+        !picks.projectId ||
+        !picks.selection ||
+        !appAtomRegistry.get(serverEnvironment.startUltraCode.permissionAtom(environmentId))
+      )
+        return;
+      if (local.worktreePending) {
+        setError(m(msg("Available once the thread's worktree is set up.")));
+        return;
+      }
+      setHandingOff(true);
+      try {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.startUltraCode,
+          {
+            environmentId,
+            input: {
+              requestId: randomUUID(),
+              task,
+              model: picks.selection,
+              runtimeMode: picks.runtimeMode,
+              projectId: picks.projectId,
+              threadId: props.threadRef.threadId,
+              ...(local.worktreePath ? { worktreePath: local.worktreePath } : {}),
+            },
+          },
+          { reportFailure: false },
+        );
+        if (result._tag === "Failure") {
+          setError(failureText(result.cause) ?? m(msg("Could not start Ultra Code.")));
+          return;
+        }
+        clearDraft();
+        navigation.push("WorkflowRun", {
+          environmentId,
+          runId: result.value.runId,
+          title: m(msg("Ultra Code")),
+        });
+      } finally {
+        setHandingOff(false);
+      }
+      return;
+    }
     if (queuedEdit !== null && parseSideChatCommand(text)) {
       void showAlert(
         "Queued message not updated",

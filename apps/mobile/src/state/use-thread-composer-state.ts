@@ -113,7 +113,11 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  parseSideChatCommand,
+  parseUltraCodeCommand,
+} from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -150,6 +154,7 @@ import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
+import { serverEnvironment } from "./server";
 import { useAtomCommand } from "./use-atom-command";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
@@ -239,6 +244,7 @@ export function useThreadDraftForThread(input: {
 }
 
 export function useThreadComposerState(input: {
+  readonly openWorkflow?: (environmentId: EnvironmentId, runId?: string) => void;
   readonly workspaceMissing?: boolean;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
   readonly startSideChat: (
@@ -263,6 +269,7 @@ export function useThreadComposerState(input: {
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
     Record<string, ReadonlyArray<CodexFeedbackSubmission>>
   >({});
+  const startUltraCode = useAtomCommand(serverEnvironment.startUltraCode, { reportFailure: false });
   const uploadThreadFeedback = useAtomCommand(threadEnvironment.uploadFeedback, {
     reportFailure: false,
   });
@@ -272,7 +279,7 @@ export function useThreadComposerState(input: {
   });
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
   const savingQueuedEditRef = useRef(false);
-  const startingSideChatRef = useRef(false);
+  const startingLocalCommandRef = useRef(false);
 
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
@@ -578,6 +585,13 @@ export function useThreadComposerState(input: {
       return;
     }
     // A queued message stays in its thread, so saving `/side` would send it to main.
+    if (parseUltraCodeCommand(text) !== null) {
+      Dialog.alert(
+        resolve(msg("Ultra Code")),
+        resolve(msg("Use Ultra Code with one model and a new text-only message.")),
+      );
+      return;
+    }
     if (parseSideChatCommand(text)) {
       Dialog.alert(
         resolve(msg("Queued message not updated")),
@@ -692,7 +706,7 @@ export function useThreadComposerState(input: {
     if (input.workspaceMissing) return null;
 
     // Until a side chat start settles, its draft may be only partly back in the composer.
-    if (startingSideChatRef.current) return null;
+    if (startingLocalCommandRef.current) return null;
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     const draft = getComposerDraftSnapshot(threadKey);
     if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
@@ -748,6 +762,76 @@ export function useThreadComposerState(input: {
     }
 
     // A redirect's text answers its approval, so `/side` there is that text, not the command.
+    const task = beforeDispatch === undefined ? parseUltraCodeCommand(text) : null;
+    if (task !== null) {
+      const environmentId = thread.environmentId;
+      if (attachments.length || draft.context?.records.length) {
+        Dialog.alert(
+          resolve(msg("Ultra Code")),
+          resolve(msg("Use Ultra Code with one model and a new text-only message.")),
+        );
+        return null;
+      }
+      if (!serverConfig?.settings.workflowsEnabled) {
+        Dialog.alert(
+          resolve(msg("Ultra Code")),
+          resolve(msg("Enable Workflows in Settings → Labs to use Ultra Code.")),
+        );
+        return null;
+      }
+      let runId: string | undefined;
+      if (task) {
+        if (modelUnavailable || !modelSelection) {
+          alertModelUnavailable();
+          return null;
+        }
+        if (
+          orchestrationV2WorktreePending(
+            thread.worktreePath ?? null,
+            selectedThreadProjection?.projection.runs ?? [],
+          )
+        ) {
+          Dialog.alert(
+            resolve(msg("Ultra Code")),
+            resolve(msg("Available once the thread's worktree is set up.")),
+          );
+          return null;
+        }
+        if (!appAtomRegistry.get(serverEnvironment.startUltraCode.permissionAtom(environmentId)))
+          return null;
+        startingLocalCommandRef.current = true;
+        try {
+          const result = await startUltraCode({
+            environmentId,
+            input: {
+              requestId: makeQueuedMessageMetadata().commandId,
+              task,
+              model: modelSelection,
+              projectId: thread.projectId,
+              threadId: thread.id,
+              ...(thread.worktreePath ? { worktreePath: thread.worktreePath } : {}),
+              runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+            },
+          });
+          if (result._tag === "Failure") {
+            Dialog.alert(
+              resolve(msg("Ultra Code")),
+              errorDisplayMessage(squashAtomCommandFailure(result), resolve) ??
+                resolve(msg("Could not start Ultra Code.")),
+            );
+            return null;
+          }
+          runId = result.value.runId;
+        } finally {
+          startingLocalCommandRef.current = false;
+        }
+      }
+      const current = getComposerDraftSnapshot(threadKey);
+      if (current.text === draft.text && !current.context && !current.attachments.length)
+        clearComposerDraftContent(threadKey);
+      input.openWorkflow?.(environmentId, runId);
+      return null;
+    }
     const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
@@ -764,7 +848,7 @@ export function useThreadComposerState(input: {
       } else if (modelUnavailable) {
         alertModelUnavailable();
       } else {
-        startingSideChatRef.current = true;
+        startingLocalCommandRef.current = true;
         // Cleared at send, like a queued message, so nothing in it can vanish mid-start. The
         // holds keep the local files until the side chat has them or the draft has them back.
         const fileHolds = attachments
@@ -824,7 +908,7 @@ export function useThreadComposerState(input: {
             );
           }
         }
-        startingSideChatRef.current = false;
+        startingLocalCommandRef.current = false;
         for (const release of fileHolds) release();
       }
       return null;

@@ -43,6 +43,7 @@ const state = vi.hoisted(() => ({
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: vi.fn(async () => undefined),
   queuedEdit: null as QueuedRunEdit | null,
+  ultraCode: vi.fn(),
   editQueuedRun: vi.fn(),
   freshPending: false,
   compactModel: null as string | null,
@@ -179,6 +180,14 @@ vi.mock("./use-thread-detail", () => ({
   useSelectedThreadPendingRequests: () => state.pendingRequests,
 }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
+vi.mock("./server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    serverEnvironment: {
+      startUltraCode: Object.assign(state.ultraCode, { permissionAtom: () => Atom.make(true) }),
+    },
+  };
+});
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -303,6 +312,30 @@ beforeEach(() => {
 });
 
 describe("mobile task permissions", () => {
+  it("starts Ultra Code on the selected server instead of sending a slash command to the provider", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.draft.text = "/Ultra Code review this project";
+    state.serverConfig = {
+      ...state.serverConfig!,
+      settings: { ...DEFAULT_SERVER_SETTINGS, workflowsEnabled: true },
+    };
+    state.ultraCode.mockResolvedValue(AsyncResult.success({ runId: "run" }));
+    const openWorkflow = vi.fn();
+    const composer = useThreadComposerState({ ...NO_SIDE_CHATS, openWorkflow });
+    await composer.onSendMessage();
+    expect(state.ultraCode).toHaveBeenCalledWith({
+      environmentId: "secondary",
+      input: expect.objectContaining({
+        task: "review this project",
+        projectId: "project",
+        threadId: "thread",
+        model: state.thread.modelSelection,
+      }),
+    });
+    expect(openWorkflow).toHaveBeenCalledWith("secondary", "run");
+    expect(state.enqueue).not.toHaveBeenCalled();
+  });
+
   it("consumes an approval reply without queueing a parent message", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);

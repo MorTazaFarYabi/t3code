@@ -2,7 +2,11 @@ import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  parseSideChatCommand,
+  parseUltraCodeCommand,
+} from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -419,6 +423,10 @@ export function useComposerSend(input: ComposerSendInput) {
     reportFailure: false,
   });
   const uploadThreadFeedback = useOrchestrationCommand(threadEnvironment.uploadFeedback, {
+    reportFailure: false,
+  });
+  const startUltraCode = useAtomCommand(serverEnvironment.startUltraCode, {
+    label: "start Ultra Code",
     reportFailure: false,
   });
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
@@ -863,6 +871,77 @@ export function useComposerSend(input: ComposerSendInput) {
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
     const promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
+    const ultraTask =
+      directAnnotation || approvalFeedbackTarget ? null : parseUltraCodeCommand(promptAtSend);
+    if (ultraTask !== null) {
+      const warn = (title: string) =>
+        toastManager.add(stackedThreadToast({ type: "warning", title }));
+      if (
+        queuedRunEdit.isEditing ||
+        multipleModelSelections !== null ||
+        replyTo !== null ||
+        draftHasNonPromptContent(composerDraftTarget)
+      ) {
+        warn(m(msg("Use Ultra Code with one model and a new text-only message.")));
+        return;
+      }
+      if (!readEnvironmentPresentation(environmentId)?.serverConfig?.settings.workflowsEnabled) {
+        warn(m(msg("Enable Workflows in Settings → Labs to use Ultra Code.")));
+        return;
+      }
+      const sentDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      let run: string | undefined;
+      if (ultraTask) {
+        if (
+          !activeProject ||
+          !appAtomRegistry.get(serverEnvironment.startUltraCode.permissionAtom(environmentId))
+        ) {
+          warn(m(msg("Choose a project first")));
+          return;
+        }
+        if (sendQueuesBehindSetup || (sendEnvMode === "worktree" && !activeThread.worktreePath)) {
+          warn(m(msg("Open an existing worktree or select the project root for Ultra Code.")));
+          return;
+        }
+        sendInFlightRef.current = true;
+        try {
+          const started = await startUltraCode({
+            environmentId,
+            input: {
+              requestId: newMessageId(),
+              projectId: activeProject.id,
+              ...(!isLocalDraftThread ? { threadId: activeThread.id } : {}),
+              ...(activeThread.worktreePath ? { worktreePath: activeThread.worktreePath } : {}),
+              task: ultraTask,
+              model: ctxSelectedModelSelection,
+              runtimeMode,
+            },
+          });
+          if (started._tag === "Failure") {
+            if (!isAtomCommandInterrupted(started)) {
+              warn(
+                thrownErrorMessage(squashAtomCommandFailure(started), m) ??
+                  m(msg("Could not start Ultra Code.")),
+              );
+            }
+            return;
+          }
+          run = started.value.runId;
+        } finally {
+          sendInFlightRef.current = false;
+        }
+      }
+      if (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) === sentDraft) {
+        clearComposerDraftContent(composerDraftTarget);
+        if (isCurrentRouteThread()) {
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
+      }
+      if (isCurrentRouteThread())
+        void navigate({ to: "/workflows", search: { env: environmentId, run } });
+      return;
+    }
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {

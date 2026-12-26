@@ -744,6 +744,12 @@ function ThreadRouteContent(
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const composer = useThreadComposerState({
     startSideChat,
+    openWorkflow: (environmentId, runId) =>
+      navigation.dispatch(
+        runId
+          ? StackActions.push("WorkflowRun", { environmentId, runId })
+          : StackActions.push("Workflows"),
+      ),
     workspaceMissing: missingWorkspace !== null,
   });
   const gitState = useSelectedThreadGitState();

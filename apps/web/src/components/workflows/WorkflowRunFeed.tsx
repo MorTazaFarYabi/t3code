@@ -8,6 +8,7 @@ import {
 import {
   EnvironmentId,
   ThreadId,
+  ULTRA_CODE_WORKFLOW,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
@@ -82,6 +83,7 @@ import {
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
+import { UltraCodePanel } from "./UltraCodePanel";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 
@@ -597,6 +599,9 @@ export function WorkflowRunFeed({
           )}
         </header>
 
+        {run.workflow === ULTRA_CODE_WORKFLOW && steps ? (
+          <UltraCodePanel key={run.runId} steps={steps} ended={ended} onOpenThread={onOpenThread} />
+        ) : null}
         {withoutSteps ? (
           <>
             {detail.error ? (

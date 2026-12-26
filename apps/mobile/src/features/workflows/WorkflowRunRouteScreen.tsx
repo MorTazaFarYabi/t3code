@@ -1,3 +1,4 @@
+import { ULTRA_CODE_SCRIPT_STEP, ULTRA_CODE_WORKFLOW } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   allWorkflowRunNodes,
@@ -298,6 +299,11 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
       />
     </Card>
   );
+  const [showScript, setShowScript] = useState(false);
+  const script =
+    run.workflow === ULTRA_CODE_WORKFLOW
+      ? detail.data?.steps.find((item) => item.name === ULTRA_CODE_SCRIPT_STEP)?.result
+      : null;
   const ended = run.endedAt !== null;
   // A list sends a large result cut short; the run itself has all of it.
   const resultLines = workflowResultLines(detail.data?.run.result ?? run.result);
@@ -353,6 +359,16 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
           </Pressable>
         )}
       </View>
+      {script ? (
+        <View className="gap-2">
+          <Button label={gt`Raw script`} onPress={() => setShowScript(!showScript)} />
+          {showScript ? (
+            <Text selectable className="font-mono text-xs text-foreground">
+              {JSON.stringify(script, null, 2)}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       {feed === null ? (
         <>
           <Text className="px-1 text-sm text-foreground-muted">

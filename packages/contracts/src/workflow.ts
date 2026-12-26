@@ -1,5 +1,8 @@
 import * as Schema from "effect/Schema";
 
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
 import { IssueRef } from "./issue.ts";
 import { PullRequestRef } from "./pullRequest.ts";
 
@@ -371,6 +374,23 @@ export const WorkflowAnswerInput = Schema.Struct({
   name: Schema.String,
   choice: Schema.String,
   reason: Schema.optional(Schema.String),
+});
+
+export const ULTRA_CODE_WORKFLOW = "t3-ultracode";
+export const ULTRA_CODE_SCRIPT_STEP = "Workflow script";
+
+export const UltraCodePayload = Schema.Struct({
+  projectId: ProjectId,
+  threadId: Schema.optionalKey(ThreadId),
+  worktreePath: Schema.optionalKey(TrimmedNonEmptyString),
+  task: TrimmedNonEmptyString.check(Schema.isMaxLength(16_000)),
+  model: ModelSelection,
+  runtimeMode: RuntimeMode,
+});
+
+export const UltraCodeStartInput = Schema.Struct({
+  ...UltraCodePayload.fields,
+  requestId: TrimmedNonEmptyString,
 });
 
 export const WorkflowRunResumeInput = Schema.Struct({ runId: Schema.String });

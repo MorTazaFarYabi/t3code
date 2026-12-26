@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   detectComposerTrigger,
+  parseUltraCodeCommand,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
@@ -185,6 +186,15 @@ describe("serializeComposerFileLink", () => {
       expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
     },
   );
+});
+
+describe("parseUltraCodeCommand", () => {
+  it("recognizes both spellings, keeps multiline tasks and ignores mentions", () => {
+    expect(parseUltraCodeCommand("/Ultra Code audit\nall routes")).toBe("audit\nall routes");
+    expect(parseUltraCodeCommand("/ultracode")).toBe("");
+    expect(parseUltraCodeCommand("/ultracoder")).toBeNull();
+    expect(parseUltraCodeCommand("Explain /ultracode")).toBeNull();
+  });
 });
 
 describe("parseSideChatCommand", () => {
