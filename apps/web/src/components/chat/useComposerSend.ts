@@ -904,32 +904,30 @@ export function useComposerSend(input: ComposerSendInput) {
           return;
         }
         sendInFlightRef.current = true;
-        try {
-          const started = await startUltraCode({
-            environmentId,
-            input: {
-              requestId: newMessageId(),
-              projectId: activeProject.id,
-              ...(!isLocalDraftThread ? { threadId: activeThread.id } : {}),
-              ...(activeThread.worktreePath ? { worktreePath: activeThread.worktreePath } : {}),
-              task: ultraTask,
-              model: ctxSelectedModelSelection,
-              runtimeMode,
-            },
-          });
-          if (started._tag === "Failure") {
-            if (!isAtomCommandInterrupted(started)) {
-              warn(
-                thrownErrorMessage(squashAtomCommandFailure(started), m) ??
-                  m(msg("Could not start Ultra Code.")),
-              );
-            }
-            return;
-          }
-          run = started.value.runId;
-        } finally {
+        const started = await startUltraCode({
+          environmentId,
+          input: {
+            requestId: newMessageId(),
+            projectId: activeProject.id,
+            ...(!isLocalDraftThread ? { threadId: activeThread.id } : {}),
+            ...(activeThread.worktreePath ? { worktreePath: activeThread.worktreePath } : {}),
+            task: ultraTask,
+            model: ctxSelectedModelSelection,
+            runtimeMode,
+          },
+        }).finally(() => {
           sendInFlightRef.current = false;
+        });
+        if (started._tag === "Failure") {
+          if (!isAtomCommandInterrupted(started)) {
+            warn(
+              thrownErrorMessage(squashAtomCommandFailure(started), m) ??
+                m(msg("Could not start Ultra Code.")),
+            );
+          }
+          return;
         }
+        run = started.value.runId;
       }
       if (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) === sentDraft) {
         clearComposerDraftContent(composerDraftTarget);

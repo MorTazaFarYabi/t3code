@@ -800,31 +800,29 @@ export function useThreadComposerState(input: {
         if (!appAtomRegistry.get(serverEnvironment.startUltraCode.permissionAtom(environmentId)))
           return null;
         startingLocalCommandRef.current = true;
-        try {
-          const result = await startUltraCode({
-            environmentId,
-            input: {
-              requestId: makeQueuedMessageMetadata().commandId,
-              task,
-              model: modelSelection,
-              projectId: thread.projectId,
-              threadId: thread.id,
-              ...(thread.worktreePath ? { worktreePath: thread.worktreePath } : {}),
-              runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-            },
-          });
-          if (result._tag === "Failure") {
-            Dialog.alert(
-              resolve(msg("Ultra Code")),
-              errorDisplayMessage(squashAtomCommandFailure(result), resolve) ??
-                resolve(msg("Could not start Ultra Code.")),
-            );
-            return null;
-          }
-          runId = result.value.runId;
-        } finally {
+        const result = await startUltraCode({
+          environmentId,
+          input: {
+            requestId: makeQueuedMessageMetadata().commandId,
+            task,
+            model: modelSelection,
+            projectId: thread.projectId,
+            threadId: thread.id,
+            ...(thread.worktreePath ? { worktreePath: thread.worktreePath } : {}),
+            runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+          },
+        }).finally(() => {
           startingLocalCommandRef.current = false;
+        });
+        if (result._tag === "Failure") {
+          Dialog.alert(
+            resolve(msg("Ultra Code")),
+            errorDisplayMessage(squashAtomCommandFailure(result), resolve) ??
+              resolve(msg("Could not start Ultra Code.")),
+          );
+          return null;
         }
+        runId = result.value.runId;
       }
       const current = getComposerDraftSnapshot(threadKey);
       if (current.text === draft.text && !current.context && !current.attachments.length)
